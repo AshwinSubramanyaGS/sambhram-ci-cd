@@ -109,12 +109,12 @@ pipeline {
 
                         # Update the Kubernetes image reference.
                         sed -i -E \
-                          "s|^([[:space:]]*image: ).*|\\\\1${IMAGE_REPO}:${BUILD_NUMBER}|" \
-                          k8s/app/deployment.yaml
+                            "s|^[[:space:]]*image:.*|          image: ${IMAGE_REPO}:${BUILD_NUMBER}|" \
+                            k8s/app/deployment.yaml
 
                         # Update the displayed application version.
-                        sed -i "/- name: APP_VERSION/{n;s/value: .*/value: \\"${BUILD_NUMBER}\\"/;}" \
-                          k8s/app/deployment.yaml
+                        sed -i "/- name: APP_VERSION/{n;s|value:.*|              value: \\\"${BUILD_NUMBER}\\\"|;}" \
+                        k8s/app/deployment.yaml
 
                         git config user.name "Jenkins CI"
                         git config user.email "jenkins@example.invalid"
