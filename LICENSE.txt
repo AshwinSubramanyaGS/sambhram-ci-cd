@@ -1,1 +1,1 @@
-Educational demonstration only. Replace credentials and review security before any non-lab deployment.\n
+Educational demonstration only. Replace credentials and review security before any non-lab deployment.

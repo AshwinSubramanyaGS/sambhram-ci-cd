@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: web
-          image: DOCKERHUB_USERNAME/devops-flask-demo:initial
+          image: image: ghcr.io/ashwinsubramanyags/sambhram-ci-cd:initial
           imagePullPolicy: Always
           ports:
             - name: http

@@ -1,3 +1,86 @@
+# Sambhram CI/CD: Flask + Jenkins + GHCR + Ansible + K3s + Argo CD + Grafana
+
+Repository: https://github.com/AshwinSubramanyaGS/sambhram-ci-cd.git
+
+Container image: `ghcr.io/ashwinsubramanyags/sambhram-ci-cd`
+
+## Important architecture decisions for this environment
+
+- **GHCR instead of Docker Hub:** Jenkins publishes to `ghcr.io/ashwinsubramanyags/sambhram-ci-cd`.
+- **No Docker installation on Ubuntu Kubernetes target:** K3s includes containerd and uses it to pull/run OCI images. Do not install Docker Engine on the target just for Kubernetes.
+- **Ansible remains on WSL Ubuntu:** use the existing SSH inventory and key from the Ansible/Nginx lab.
+- **Jenkins runs on Windows Docker Desktop:** first verify whether its container can reach a Docker daemon. The official Jenkins image does not include Docker CLI by default.
+- **Public package is simplest for this lab:** after the first successful push to GHCR, set the package visibility to Public so K3s can pull it without an imagePullSecret. Keep the source repository public too if Argo CD will clone it without credentials.
+
+## Step 0 — Read-only environment verification (do this before installing anything)
+
+### A. Windows PowerShell
+
+```powershell
+wsl -l -v
+docker version
+docker ps --format "table {.Names}\t{.Image}\t{.Status}\t{.Ports}"
+```
+
+Find the Jenkins container name in the `docker ps` output. Then run (replace `jenkins` if its name differs):
+
+```powershell
+docker inspect jenkins --format "Image={{.Config.Image}}"
+docker inspect jenkins --format "Mounts={{json .Mounts}}"
+docker inspect jenkins --format "Env={{json .Config.Env}}"
+docker exec jenkins sh -lc "command -v docker || echo DOCKER_CLI_MISSING; command -v git || echo GIT_MISSING; id"
+```
+
+If the container is named differently, substitute its actual name. These commands inspect only; they do not change the container.
+
+### B. WSL Ubuntu (Ansible control node)
+
+```bash
+ansible --version
+ansible-inventory -i ~/ansible-jam/hosts.ini --list
+ansible all -i ~/ansible-jam/hosts.ini -m ping -K
+```
+
+Use the inventory path you actually have. If the last command works, SSH/Ansible connectivity is already good.
+
+### C. Check the existing Ubuntu target(s)
+
+From WSL, run this against each target (replace username/IP with your real values):
+
+```bash
+ssh student@192.168.0.117 '
+  echo "=== OS ==="
+  cat /etc/os-release
+  echo "=== CPU/RAM ==="
+  nproc
+  free -h
+  echo "=== Disk ==="
+  df -h /
+  echo "=== systemd ==="
+  systemctl is-system-running || true
+  echo "=== container runtimes ==="
+  command -v docker || true
+  command -v containerd || true
+  command -v k3s || true
+  echo "=== network ==="
+  ip -br address
+'
+```
+
+It is expected that `docker`, `containerd`, and `k3s` may not be installed yet. We will install K3s using Ansible in a later step. For a comfortable single-node demo with Prometheus/Grafana, prefer 4 CPU cores and 8 GB RAM; the K3s server's published baseline is lower, but monitoring adds workload.
+
+### D. Stop and share the verification output
+
+Do not install K3s, change Jenkins, or modify the target yet. Share:
+1. `docker ps` output (you may redact unrelated container names).
+2. The Jenkins `docker exec ...` output.
+3. The WSL Ansible ping result.
+4. The target OS, CPU/RAM and disk output.
+
+We will choose the safest Jenkins Docker build arrangement based on those results, then provision K3s with Ansible.
+
+---
+
 # DevOps Flask + Jenkins + Ansible + K3s + Argo CD + Grafana demo
 
 A small training lab focused on DevOps workflows rather than application development.
@@ -8,7 +91,7 @@ A small training lab focused on DevOps workflows rather than application develop
 - WSL2 Ubuntu: existing Ansible control node and kubectl/Helm client
 - Wired Ubuntu target: single-node K3s server
 - GitHub: source code and Kubernetes desired state
-- Docker Hub: container image registry
+- GitHub Container Registry (GHCR): container image registry
 - Argo CD: GitOps deployment
 - Prometheus + Grafana: metrics and dashboards
 
@@ -19,7 +102,7 @@ A small training lab focused on DevOps workflows rather than application develop
 3. Ubuntu 20.04 is past standard support. This may work in the existing lab, but prefer Ubuntu 22.04/24.04 for a fresh target.
 4. Create a GitHub repository named `devops-flask-demo` and push these files to its root.
 5. Replace `YOUR_GITHUB_USERNAME` in `argocd/application.yaml`.
-6. Replace `DOCKERHUB_USERNAME` in `k8s/app/deployment.yaml` with your Docker Hub username before the first deployment.
+6. Replace `GITHUB_USERNAME` in `k8s/app/deployment.yaml` with your lowercase GitHub username before the first deployment. The Jenkins pipeline publishes images to `ghcr.io/<github-username>/devops-flask-demo`.
 
 ## 1. Provision K3s with Ansible
 
@@ -86,7 +169,7 @@ kubectl apply -f argocd/application.yaml
 kubectl get applications -n argocd
 ```
 
-Use a public GitHub repository for the simplest setup. For a private repository, configure repository credentials in Argo CD.
+Use a public GitHub repository and public GHCR package for the simplest setup. For a private repository, configure repository credentials in Argo CD; for a private GHCR package, also create a Kubernetes imagePullSecret.
 
 ## 4. Configure Jenkins
 
@@ -109,10 +192,10 @@ Create credentials under **Manage Jenkins → Credentials**:
 
 | ID | Type | Values |
 |---|---|---|
-| `dockerhub-creds` | Username with password | Docker Hub username + access token |
+| `ghcr-creds` | Username with password | GitHub username + PAT with `write:packages` permission |
 | `github-push-creds` | Username with password | GitHub username + Personal Access Token with repository contents write access |
 
-Use narrowly scoped tokens. Do not put tokens directly in the Jenkinsfile.
+Use a classic PAT for GHCR authentication. Jenkins needs `write:packages`; the Kubernetes nodes need no registry token if you make the GHCR container package public. For a private image, create a Kubernetes imagePullSecret using a separate token with `read:packages`. Do not put tokens directly in the Jenkinsfile.
 
 Create **New Item → Pipeline**:
 1. Select **Pipeline script from SCM → Git**.
@@ -120,9 +203,9 @@ Create **New Item → Pipeline**:
 3. Set Script Path to `Jenkinsfile`.
 4. Configure a GitHub webhook or SCM polling.
 
-The pipeline builds and smoke-tests the image, pushes a build-number tag and `latest`, then updates the image tag and displayed application version in `k8s/app/deployment.yaml` and pushes that Git change. Argo CD detects the changed desired state and deploys it.
+The pipeline logs in to GHCR, builds and smoke-tests the image, pushes a build-number tag and `latest`, then updates the image tag and displayed application version in `k8s/app/deployment.yaml` and pushes that Git change. Argo CD detects the changed desired state and deploys it.
 
-For the first run, ensure an image already exists in Docker Hub before applying the Argo CD Application. You can run Jenkins once to publish it, or manually build/push an initial image and put its tag in the manifest.
+For the first run, ensure an image already exists in GHCR before applying the Argo CD Application. You can run Jenkins once to publish it, or manually build/push an initial image and put its tag in the manifest.
 
 ## 5. Verify the deployment
 
@@ -176,7 +259,7 @@ Open `http://localhost:9090`.
 1. Show the running Flask app and `/health`.
 2. Explain the Dockerfile at a high level.
 3. Commit a change to the welcome message.
-4. Show Jenkins checkout, build, smoke test and Docker Hub push.
+4. Show Jenkins checkout, build, smoke test and GHCR push.
 5. Show Jenkins updating the image tag in Git.
 6. Show Argo CD detecting the Git change and syncing.
 7. Watch Kubernetes replace the pods with `kubectl get pods -w`.
