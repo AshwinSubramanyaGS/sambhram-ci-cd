@@ -1,0 +1,18 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: devops-flask-demo
+  namespace: devops-demo
+  labels:
+    release: monitoring
+spec:
+  namespaceSelector:
+    matchNames:
+      - devops-demo
+  selector:
+    matchLabels:
+      app: devops-flask-demo
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

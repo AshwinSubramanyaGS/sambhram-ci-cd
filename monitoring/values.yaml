@@ -1,0 +1,22 @@
+grafana:
+  enabled: true
+  adminUser: admin
+  adminPassword: "ChangeThisDemoPassword!"
+  service:
+    type: ClusterIP
+  persistence:
+    enabled: false
+
+prometheus:
+  enabled: true
+  prometheusSpec:
+    retention: 2d
+    serviceMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorNamespaceSelector: {}
+    serviceMonitorSelector: {}
+
+alertmanager:
+  enabled: false
+
+kubeEtcd:
+  enabled: false
