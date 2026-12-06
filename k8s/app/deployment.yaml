@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: web
-          image: ghcr.io/ashwinsubramanyags/sambhram-ci-cd:41
+          image: ghcr.io/ashwinsubramanyags/sambhram-ci-cd:42
           imagePullPolicy: Always
           ports:
             - name: http
@@ -26,7 +26,7 @@ spec:
             - name: WELCOME_MESSAGE
               value: "Hello DevOps Students!"
             - name: APP_VERSION
-              value: "41"
+              value: "42"
           readinessProbe:
             httpGet:
               path: /health
