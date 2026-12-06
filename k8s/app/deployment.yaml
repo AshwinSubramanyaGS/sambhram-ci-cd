@@ -26,7 +26,7 @@ spec:
             - name: WELCOME_MESSAGE
               value: "Hello DevOps Students!"
             - name: APP_VERSION
-                            value: "3"
+              value: "3"
           readinessProbe:
             httpGet:
               path: /health
