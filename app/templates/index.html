@@ -1,0 +1,141 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>{{ app.name }}</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+    <header class="topbar">
+        <div class="brand">
+            <span class="brand-icon">D</span>
+            <span>DevOps Demo Platform</span>
+        </div>
+
+        <span class="environment">
+            {{ app.environment }}
+        </span>
+    </header>
+
+    <main class="container">
+
+        <section class="hero">
+            <div class="status-label">
+                <span class="status-dot"></span>
+                APPLICATION HEALTHY
+            </div>
+
+            <h1>{{ app.message }}</h1>
+
+            <p>
+                Welcome to the Flask application deployed through
+                Jenkins, GitHub Container Registry, Argo CD and Kubernetes.
+            </p>
+        </section>
+
+        <section class="section-heading">
+            <h2>Deployment Information</h2>
+            <p>Live information from the running application container.</p>
+        </section>
+
+        <section class="dashboard">
+
+            <div class="card">
+                <div class="card-icon">🚀</div>
+                <h3>Application Version</h3>
+                <div class="card-value">v{{ app.version }}</div>
+                <p>Currently deployed release</p>
+            </div>
+
+            <div class="card">
+                <div class="card-icon">☸️</div>
+                <h3>Running Pod</h3>
+                <div class="card-value hostname">
+                    {{ app.hostname }}
+                </div>
+                <p>Kubernetes pod hostname</p>
+            </div>
+
+            <div class="card">
+                <div class="card-icon">🟢</div>
+                <h3>Application Status</h3>
+                <div class="card-value healthy">Healthy</div>
+                <p>Application is responding</p>
+            </div>
+
+            <div class="card">
+                <div class="card-icon">🌐</div>
+                <h3>Environment</h3>
+                <div class="card-value">{{ app.environment }}</div>
+                <p>Deployment environment</p>
+            </div>
+
+        </section>
+
+        <section class="section-heading">
+            <h2>Monitoring & Health</h2>
+            <p>Endpoints available for health checks and observability.</p>
+        </section>
+
+        <section class="monitoring">
+
+            <a href="/health" class="monitor-link">
+                <div>
+                    <strong>Health Check</strong>
+                    <small>/health</small>
+                </div>
+                <span class="link-arrow">→</span>
+            </a>
+
+            <a href="/metrics" class="monitor-link">
+                <div>
+                    <strong>Prometheus Metrics</strong>
+                    <small>/metrics</small>
+                </div>
+                <span class="link-arrow">→</span>
+            </a>
+
+        </section>
+
+        <section class="deployment-info">
+            <h2>Deployment Details</h2>
+
+            <div class="detail-row">
+                <span>Application</span>
+                <strong>{{ app.name }}</strong>
+            </div>
+
+            <div class="detail-row">
+                <span>Container Hostname</span>
+                <strong>{{ app.hostname }}</strong>
+            </div>
+
+            <div class="detail-row">
+                <span>Application Version</span>
+                <strong>{{ app.version }}</strong>
+            </div>
+
+            <div class="detail-row">
+                <span>Last Page Request (UTC)</span>
+                <strong>{{ app.timestamp }}</strong>
+            </div>
+        </section>
+
+    </main>
+
+    <footer>
+        <p>
+            Sambhram DevOps Demonstration |
+            Flask + Docker + Kubernetes + Jenkins + Argo CD
+        </p>
+    </footer>
+
+</body>
+</html>
