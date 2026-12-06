@@ -6,7 +6,7 @@ metadata:
   labels:
     app: devops-flask-demo
 spec:
-  type: ClusterIP
+  type: NodePort
   selector:
     app: devops-flask-demo
   ports:
