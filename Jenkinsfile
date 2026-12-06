@@ -10,9 +10,11 @@ pipeline {
     environment {
         IMAGE_REPO = 'ghcr.io/ashwinsubramanyags/sambhram-ci-cd'
         GIT_BRANCH = 'main'
+        SKIP_PIPELINE = 'false'
     }
 
     stages {
+
         stage('Checkout') {
             steps {
                 checkout scm
@@ -23,14 +25,11 @@ pipeline {
                         returnStdout: true
                     ).trim()
 
-                    // Prevent Jenkins from rebuilding when its own
-                    // GitOps manifest update triggers the GitHub webhook.
                     env.SKIP_PIPELINE =
                         commitMessage.startsWith('ci: deploy') ? 'true' : 'false'
 
-                    if (env.SKIP_PIPELINE == 'true') {
-                        echo 'GitOps deployment commit detected. Skipping CI stages.'
-                    }
+                    echo "Latest commit: ${commitMessage}"
+                    echo "Skip pipeline: ${env.SKIP_PIPELINE}"
                 }
             }
         }
@@ -43,9 +42,11 @@ pipeline {
                 sh '''
                     set -eu
 
+                    echo "Building ${IMAGE_REPO}:${BUILD_NUMBER}"
+
                     docker build \
-                      -t "$IMAGE_REPO:$BUILD_NUMBER" \
-                      -t "$IMAGE_REPO:latest" .
+                      -t "${IMAGE_REPO}:${BUILD_NUMBER}" \
+                      -t "${IMAGE_REPO}:latest" .
                 '''
             }
         }
@@ -59,8 +60,28 @@ pipeline {
                     set -eu
 
                     docker run --rm \
-                      "$IMAGE_REPO:$BUILD_NUMBER" \
-                      python -c "from app import app; c=app.test_client(); r=c.get('/health'); assert r.status_code == 200; print(r.json)"
+                      "${IMAGE_REPO}:${BUILD_NUMBER}" \
+                      python -c "
+from app import app
+
+client = app.test_client()
+
+health = client.get('/health')
+assert health.status_code == 200
+assert health.json.get('status') == 'healthy'
+
+home = client.get('/')
+assert home.status_code == 200
+assert b'DevOps Demo Platform' in home.data
+
+metrics = client.get('/metrics')
+assert metrics.status_code == 200
+assert b'demo_http_requests_total' in metrics.data
+
+print('Health endpoint: PASS')
+print('HTML dashboard: PASS')
+print('Prometheus metrics: PASS')
+"
                 '''
             }
         }
@@ -82,10 +103,11 @@ pipeline {
                         set +x
 
                         echo "$GHCR_TOKEN" | docker login ghcr.io \
-                          -u "$GHCR_USER" --password-stdin
+                          -u "$GHCR_USER" \
+                          --password-stdin
 
-                        docker push "$IMAGE_REPO:$BUILD_NUMBER"
-                        docker push "$IMAGE_REPO:latest"
+                        docker push "${IMAGE_REPO}:${BUILD_NUMBER}"
+                        docker push "${IMAGE_REPO}:latest"
                     '''
                 }
             }
@@ -99,44 +121,71 @@ pipeline {
                 withCredentials([
                     usernamePassword(
                         credentialsId: 'github-push-creds',
-                        usernameVariable: 'GIT_USER',
-                        passwordVariable: 'GIT_TOKEN'
+                        usernameVariable: 'GITHUB_USER',
+                        passwordVariable: 'GITHUB_TOKEN'
                     )
                 ]) {
                     sh '''
                         set -eu
                         set +x
 
-                        # Update the Kubernetes image reference.
-                        sed -i -E \
-                            "s|^[[:space:]]*image:.*|          image: ${IMAGE_REPO}:${BUILD_NUMBER}|" \
-                            k8s/app/deployment.yaml
+                        MANIFEST="k8s/app/deployment.yaml"
+                        IMAGE="${IMAGE_REPO}:${BUILD_NUMBER}"
 
-                        # Update the displayed application version.
-                        sed -i "/- name: APP_VERSION/{n;s|value:.*|              value: \\\"${BUILD_NUMBER}\\\"|;}" \
-                        k8s/app/deployment.yaml
+                        echo "Updating image reference..."
+
+                        IMAGE_COUNT=$(grep -Ec '^[[:space:]]*image:' "$MANIFEST")
+                        VERSION_COUNT=$(grep -A1 '^[[:space:]]*- name: APP_VERSION' "$MANIFEST" | grep -Ec '^[[:space:]]*value:')
+
+                        if [ "$IMAGE_COUNT" -ne 1 ]; then
+                            echo "Expected one image field; found $IMAGE_COUNT"
+                            exit 1
+                        fi
+
+                        if [ "$VERSION_COUNT" -ne 1 ]; then
+                            echo "Expected one APP_VERSION value; found $VERSION_COUNT"
+                            exit 1
+                        fi
+
+                        # Update the image while preserving indentation.
+                        sed -i -E \
+                          "s|^([[:space:]]*image:[[:space:]]*).*$|\\1${IMAGE}|" \
+                          "$MANIFEST"
+
+                        # Update APP_VERSION while preserving indentation.
+                        sed -i -E \
+                          "/- name: APP_VERSION/{n;s|^([[:space:]]*value:[[:space:]]*).*$|\\1\\"${BUILD_NUMBER}\\"|;}" \
+                          "$MANIFEST"
+
+                        echo "Updated deployment manifest:"
+                        cat "$MANIFEST"
+
+                        git diff --check
 
                         git config user.name "Jenkins CI"
                         git config user.email "jenkins@example.invalid"
 
-                        git add k8s/app/deployment.yaml
+                        git add "$MANIFEST"
 
                         if git diff --cached --quiet; then
                             echo "No manifest changes to commit."
                             exit 0
                         fi
 
-                        git commit -m "ci: deploy ${IMAGE_REPO}:${BUILD_NUMBER}"
+                        git diff --cached --check
 
-                        # Use Git's askpass mechanism instead of putting
-                        # the token directly in the remote URL.
-                        ASKPASS_FILE="$(mktemp)"
+                        git commit -m "ci: deploy ${IMAGE}"
+
+                        ASKPASS_FILE=$(mktemp)
+
+                        trap 'rm -f "$ASKPASS_FILE"' EXIT
 
                         cat > "$ASKPASS_FILE" <<'EOF'
 #!/bin/sh
 case "$1" in
-    *Username*) printf '%s\\n' "$GIT_USER" ;;
-    *Password*) printf '%s\\n' "$GIT_TOKEN" ;;
+    *Username*) echo "$GITHUB_USER" ;;
+    *Password*) echo "$GITHUB_TOKEN" ;;
+    *) exit 1 ;;
 esac
 EOF
 
@@ -146,7 +195,7 @@ EOF
                         GIT_TERMINAL_PROMPT=0 \
                         git push origin "HEAD:${GIT_BRANCH}"
 
-                        rm -f "$ASKPASS_FILE"
+                        echo "GitOps manifest pushed successfully."
                     '''
                 }
             }
@@ -155,12 +204,18 @@ EOF
 
     post {
         always {
-            sh 'docker logout ghcr.io >/dev/null 2>&1 || true'
+            sh 'docker logout ghcr.io || true'
         }
 
         success {
-            echo 'Image published to GHCR and GitOps manifest updated.'
+            echo 'CI pipeline completed successfully.'
+            echo 'Image published to GHCR.'
+            echo 'GitOps manifest updated.'
             echo 'Argo CD will reconcile the Kubernetes deployment.'
+        }
+
+        failure {
+            echo 'Pipeline failed. Review the stage logs.'
         }
     }
 }
